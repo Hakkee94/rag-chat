@@ -1,36 +1,67 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# RAG Chat — база знаний с AI
 
-## Getting Started
+Загрузите документы и задавайте вопросы: чат находит по смыслу нужные фрагменты (векторный поиск) и отвечает моделью со стримингом, со ссылками на источники.
 
-First, run the development server:
+**Статус:** в разработке, roadmap ниже. CI проверяет типы, линтер, тесты и сборку на каждый коммит.
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+## Зачем этот проект
+
+Портфолио AI-разработчика: полный RAG-конвейер своими руками — без LangChain и без готовой векторной БД, чтобы каждая ступень была понятна и заменяема.
+
+## Архитектура
+
+```
+документ → чанкование → эмбеддинги → векторное хранилище
+вопрос  → эмбеддинг    → поиск (косинусная близость) → контекст → LLM (stream) → ответ + источники
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## Стек
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+- Next.js 16 (App Router), React 19, TypeScript
+- Tailwind CSS 4
+- Эмбеддинги и генерация — любой OpenAI-совместимый API: локальный Ollama по умолчанию, Z.ai / OpenRouter / OpenAI через переменные окружения
+- Векторное хранилище — локальное (косинусная близость), без внешних БД
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Запуск
 
-## Learn More
+Нужен Node.js 22+ и Ollama с загруженными моделями, например:
 
-To learn more about Next.js, take a look at the following resources:
+```bash
+ollama pull qwen3
+ollama pull nomic-embed-text
+```
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+```bash
+npm install
+LLM_MODEL=qwen3 EMBED_MODEL=nomic-embed-text npm run dev
+```
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+Для облачных провайдеров:
 
-## Deploy on Vercel
+```bash
+LLM_BASE=https://api.z.ai/api/paas/v4 LLM_API_KEY=... LLM_MODEL=glm-5.4 \
+EMBED_MODEL=nomic-embed-text npm run dev
+```
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+## Настройки окружения
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+| Переменная | По умолчанию | Назначение |
+|---|---|---|
+| `LLM_BASE` | `http://127.0.0.1:11434/v1` | Базовый адрес OpenAI-совместимого API генерации |
+| `LLM_MODEL` | — (обязательна) | Модель генерации |
+| `LLM_API_KEY` | пусто | Ключ API (локальному Ollama не нужен) |
+| `EMBED_BASE` | как `LLM_BASE` | Базовый адрес API эмбеддингов |
+| `EMBED_MODEL` | — (обязательна) | Модель эмбеддингов |
+| `EMBED_API_KEY` | как `LLM_API_KEY` | Ключ API эмбеддингов |
+
+## Статус
+
+- [x] Итерация 1 — скелет Next.js, чанкование документов и конфигурация провайдеров, тесты, CI
+- [ ] Итерация 2 — эмбеддинги, векторное хранилище, поиск по смыслу
+- [ ] Итерация 3 — стриминговые ответы с указанием источников
+- [ ] Итерация 4 — интерфейс чата и загрузка документов
+- [ ] Итерация 5 — демо-документы и деплой
+
+## Как строится проект
+
+Проект разрабатывается итерациями по 1–2 коммита с работающим состоянием после каждой: код пишет AI-агент (ZCode / GLM), автор направляет, проверяет и вносит правки. Каждый шаг проходит CI: `tsc --noEmit`, ESLint, `node --test`, `next build`.
