@@ -117,6 +117,14 @@ export function RagWorkspace() {
             return next;
           });
         },
+        onThinking: (thinking) => {
+          setMessages((prev) => {
+            const next = [...prev];
+            const last = next[next.length - 1];
+            next[next.length - 1] = {...last, thinking: (last.thinking || "") + thinking};
+            return next;
+          });
+        },
         onDelta: (delta) => {
           setMessages((prev) => {
             const next = [...prev];

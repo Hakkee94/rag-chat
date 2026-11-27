@@ -7,11 +7,14 @@ const {streamChatDeltas,parseDelta}=await load('../lib/rag/llm.ts');
 const config={llmBase:'http://127.0.0.1:11434/v1',llmModel:'qwen3',llmApiKey:'',embedBase:'http://127.0.0.1:11434/v1',embedModel:'e',embedApiKey:''};
 const messages=[{role:'system',content:'sys'},{role:'user',content:'q'}];
 const sseResponse=(chunks,status=200)=>new Response(new ReadableStream({start(c){const enc=new TextEncoder();for(const chunk of chunks)c.enqueue(enc.encode(chunk));c.close();}}),{status});
-async function collect(fetchImpl,messagesArg=messages){const original=globalThis.fetch;try{globalThis.fetch=fetchImpl;const deltas=[];for await(const delta of streamChatDeltas(config,messagesArg)){deltas.push(delta);}return deltas;}finally{globalThis.fetch=original;}}
+async function collect(fetchImpl,messagesArg=messages){const original=globalThis.fetch;try{globalThis.fetch=fetchImpl;const parts=[];for await(const part of streamChatDeltas(config,messagesArg)){parts.push(part);}return parts;}finally{globalThis.fetch=original;}}
 
-test('parseDelta extracts content from data lines and skips the rest',()=>{
-  assert.equal(parseDelta('data: {"choices":[{"delta":{"content":"при"}}]}'),'при');
+test('parseDelta extracts content and reasoning from data lines',()=>{
+  assert.deepEqual(parseDelta('data: {"choices":[{"delta":{"content":"при"}}]}'),{content:'при'});
+  assert.deepEqual(parseDelta('data: {"choices":[{"delta":{"reasoning":"думаю"}}]}'),{reasoning:'думаю'});
+  assert.deepEqual(parseDelta('data: {"choices":[{"delta":{"content":"а","reasoning":"р"}}]}'),{content:'а',reasoning:'р'});
   assert.equal(parseDelta('data: {"choices":[{"delta":{}}]}'),null);
+  assert.equal(parseDelta('data: {"choices":[{"delta":{"content":""}}]}'),null);
   assert.equal(parseDelta('data: [DONE]'),null);
   assert.equal(parseDelta('data: not json'),null);
   assert.equal(parseDelta(': keep-alive'),null);
@@ -19,24 +22,32 @@ test('parseDelta extracts content from data lines and skips the rest',()=>{
 });
 
 test('streamChatDeltas yields deltas across chunk boundaries',async()=>{
-  const deltas=await collect(()=>sseResponse([
+  const parts=await collect(()=>sseResponse([
     'data: {"choices":[{"delta":{"content":"При"}}]}\n\ndata: {"choices":[{"delta":{"content":"ве"}}]}\n\n',
     'data: {"choices":[{"delta":{"content":"т"}}]}\n\ndata: [DONE]\n\n',
   ]));
-  assert.deepEqual(deltas,['При','ве','т']);
+  assert.deepEqual(parts,[{content:'При'},{content:'ве'},{content:'т'}]);
+});
+
+test('streamChatDeltas passes reasoning through as separate parts',async()=>{
+  const parts=await collect(()=>sseResponse([
+    'data: {"choices":[{"delta":{"reasoning":"думает"}}]}\n\n',
+    'data: {"choices":[{"delta":{"content":"Ответ"}}]}\n\ndata: [DONE]\n\n',
+  ]));
+  assert.deepEqual(parts,[{reasoning:'думает'},{content:'Ответ'}]);
 });
 
 test('streamChatDeltas reassembles SSE lines split across stream chunks',async()=>{
   const first='data: {"choices":[{"del';
   const second='ta":{"content":"Привет"}}]}\n\ndata: [DONE]\n\n';
-  const deltas=await collect(()=>sseResponse([first,second]));
-  assert.deepEqual(deltas,['Привет']);
+  const parts=await collect(()=>sseResponse([first,second]));
+  assert.deepEqual(parts,[{content:'Привет'}]);
 });
 
 test('streamChatDeltas sends the model and auth header, tolerates keep-alives',async()=>{
   let captured;
-  const deltas=await collect((url,init)=>{captured={url,init};return sseResponse([': ping\n\ndata: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: [DONE]\n\n']);});
-  assert.deepEqual(deltas,['ok']);
+  const parts=await collect((url,init)=>{captured={url,init};return sseResponse([': ping\n\ndata: {"choices":[{"delta":{"content":"ok"}}]}\n\ndata: [DONE]\n\n']);});
+  assert.deepEqual(parts,[{content:'ok'}]);
   assert.equal(captured.url,'http://127.0.0.1:11434/v1/chat/completions');
   assert.deepEqual(JSON.parse(captured.init.body),{model:'qwen3',messages,stream:true});
 });

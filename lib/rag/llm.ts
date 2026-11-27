@@ -17,13 +17,20 @@ export class ChatError extends Error {
 // токен не успевает.
 const CHAT_TIMEOUT_MS = Number(process.env.CHAT_TIMEOUT_MS) || 120000;
 
+export type StreamPart = {
+  content?: string;
+  reasoning?: string;
+};
+
 // Стриминговый запрос к OpenAI-совместимому API: отдаёт текст ответа
 // по мере генерации (SSE-поток от провайдера разбирается на дельты).
+// У reasoning-моделей (gemma4, qwen3 и т.п.) до ответа идёт поток
+// reasoning-токенов — их отдаём отдельно, чтобы интерфейс показывал прогресс.
 export async function* streamChatDeltas(
   config: RagConfig,
   messages: ChatMessage[],
   signal?: AbortSignal,
-): AsyncGenerator<string> {
+): AsyncGenerator<StreamPart> {
   const response = await fetch(`${config.llmBase}/chat/completions`, {
     method: "POST",
     headers: chatHeaders(config.llmApiKey),
@@ -56,16 +63,16 @@ export async function* streamChatDeltas(
       while (newline !== -1) {
         const line = buffer.slice(0, newline).trimEnd();
         buffer = buffer.slice(newline + 1);
-        const delta = parseDelta(line);
-        if (delta) {
-          yield delta;
+        const part = parseDelta(line);
+        if (part) {
+          yield part;
         }
         newline = buffer.indexOf("\n");
       }
     }
-    const delta = parseDelta(buffer.trimEnd());
-    if (delta) {
-      yield delta;
+    const part = parseDelta(buffer.trimEnd());
+    if (part) {
+      yield part;
     }
   } finally {
     reader.releaseLock();
@@ -80,9 +87,9 @@ function chatHeaders(apiKey: string): Record<string, string> {
   return headers;
 }
 
-// Одна строка SSE-потока → текстовая дельта или null.
+// Одна строка SSE-потока → дельта ответа/размышлений или null.
 // Пример строки: `data: {"choices":[{"delta":{"content":"при"}}]}`
-export function parseDelta(line: string): string | null {
+export function parseDelta(line: string): StreamPart | null {
   if (!line.startsWith("data:")) {
     return null;
   }
@@ -96,8 +103,20 @@ export function parseDelta(line: string): string | null {
   } catch {
     return null;
   }
-  const content = (json as {choices?: Array<{delta?: {content?: unknown}}>}).choices?.[0]?.delta?.content;
-  return typeof content === "string" && content ? content : null;
+  const delta = (json as {choices?: Array<{delta?: {content?: unknown; reasoning?: unknown}}>}).choices?.[0]?.delta;
+  const content = typeof delta?.content === "string" ? delta.content : "";
+  const reasoning = typeof delta?.reasoning === "string" ? delta.reasoning : "";
+  if (!content && !reasoning) {
+    return null;
+  }
+  const part: StreamPart = {};
+  if (content) {
+    part.content = content;
+  }
+  if (reasoning) {
+    part.reasoning = reasoning;
+  }
+  return part;
 }
 
 function upstreamError(status: number): string {

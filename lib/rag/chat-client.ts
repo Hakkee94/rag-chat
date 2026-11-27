@@ -6,6 +6,7 @@ export type StreamSource = {
 export type ChatStreamHandlers = {
   onSources?: (sources: StreamSource[]) => void;
   onDelta?: (delta: string) => void;
+  onThinking?: (delta: string) => void;
   onError?: (message: string) => void;
 };
 
@@ -65,10 +66,11 @@ function handleLine(line: string, handlers: ChatStreamHandlers): void {
     return;
   }
 
-  const {delta, sources, error} = (event ?? {}) as {
+  const {delta, sources, error, thinking} = (event ?? {}) as {
     delta?: unknown;
     sources?: unknown;
     error?: unknown;
+    thinking?: unknown;
   };
 
   if (typeof error === "string" && error) {
@@ -77,6 +79,9 @@ function handleLine(line: string, handlers: ChatStreamHandlers): void {
   }
   if (Array.isArray(sources)) {
     handlers.onSources?.(sources.filter(isSource));
+  }
+  if (typeof thinking === "string" && thinking) {
+    handlers.onThinking?.(thinking);
   }
   if (typeof delta === "string" && delta) {
     handlers.onDelta?.(delta);

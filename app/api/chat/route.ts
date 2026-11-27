@@ -72,8 +72,13 @@ export async function POST(request: Request) {
     async start(controller) {
       controller.enqueue(sseEvent({sources}));
       try {
-        for await (const delta of streamChatDeltas(config, messages, request.signal)) {
-          controller.enqueue(sseEvent({delta}));
+        for await (const part of streamChatDeltas(config, messages, request.signal)) {
+          if (part.content) {
+            controller.enqueue(sseEvent({delta: part.content}));
+          }
+          if (part.reasoning) {
+            controller.enqueue(sseEvent({thinking: part.reasoning}));
+          }
         }
       } catch (error) {
         const aborted = error instanceof Error && error.name === "AbortError";

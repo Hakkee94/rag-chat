@@ -12,6 +12,7 @@ export type Message = {
   role: "user" | "assistant";
   text: string;
   sources?: Source[];
+  thinking?: string;
   failed?: boolean;
 };
 
@@ -79,7 +80,12 @@ export function ChatPanel(props: ChatPanelProps) {
                       ) : (
                         <p className="flex items-center gap-2 text-zinc-500 dark:text-zinc-400">
                           <Loader2 size={14} className="animate-spin" />
-                          Думаю…
+                          {message.thinking ? "Размышляю…" : "Думаю…"}
+                        </p>
+                      )}
+                      {!message.text && message.thinking && (
+                        <p className="mt-2 max-h-20 overflow-hidden text-xs leading-5 text-zinc-400 dark:text-zinc-500">
+                          {message.thinking.slice(-160)}
                         </p>
                       )}
                       {message.sources && message.sources.length > 0 && (
