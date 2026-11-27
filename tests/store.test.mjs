@@ -5,8 +5,8 @@ import {readFile} from 'node:fs/promises';
 async function load(path) {const source=await readFile(new URL(path,import.meta.url),'utf8');const {outputText}=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2022}});return import('data:text/javascript;base64,'+Buffer.from(outputText).toString('base64'));}
 const {createStore,addDocument,removeDocument,searchTopK,cosineSimilarity,serializeStore,parseStore}=await load('../lib/rag/store.ts');
 const doc=(id,name)=>({id,name,chunkCount:2,indexedAt:1});
-const chunk=(id,docId,vector)=>({chunkId:id,docId,text:`text ${id}`,vector});
-const store=()=>{const s=createStore();return addDocument(s,doc('d1','Документ 1'),[{id:'d1:0'},{id:'d1:1'}],[[1,0],[0.9,0.1]]);};
+const chunk=(id,docId,vector,text='x')=>({chunkId:id,docId,text:`${text} ${id}`,vector});
+const store=()=>{const s=createStore();return addDocument(s,doc('d1','Документ 1'),[{id:'d1:0',text:'первый фрагмент'},{id:'d1:1',text:'второй фрагмент'}],[[1,0],[0.9,0.1]]);};
 
 test('cosineSimilarity: same, orthogonal, opposite and zero vectors',()=>{
   assert.equal(cosineSimilarity([1,0],[1,0]),1);
