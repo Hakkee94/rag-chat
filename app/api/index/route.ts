@@ -1,18 +1,9 @@
-import {mkdir, readFile, writeFile} from "node:fs/promises";
 import {splitIntoChunks} from "@/lib/rag/chunk";
 import {embedTexts} from "@/lib/rag/embed";
 import {readRagConfig} from "@/lib/rag/config";
-import {
-  addDocument,
-  parseStore,
-  removeDocument,
-  serializeStore,
-  createStore,
-  type VectorStore,
-} from "@/lib/rag/store";
+import {addDocument, removeDocument} from "@/lib/rag/store";
+import {getStore, replaceStore} from "@/lib/rag/server-store";
 
-const INDEX_DIR = ".rag-data";
-const INDEX_FILE = `${INDEX_DIR}/index.json`;
 const MAX_DOC_CHARS = 200000;
 
 const json = (value: unknown, status = 200) =>
@@ -21,39 +12,8 @@ const json = (value: unknown, status = 200) =>
     headers: {"Cache-Control": "no-store"},
   });
 
-// Хранилище живёт в памяти процесса и досинхронизируется с файлом на диске:
-// в dev-режиме переживает перезапуск, на Vercel файловая система read-only —
-// тогда индекс живёт только в памяти текущего инстанса.
-const globalRef = globalThis as unknown as {__ragStore?: VectorStore; __ragStoreLoaded?: boolean};
-const store: VectorStore = (globalRef.__ragStore ??= createStore());
-
-async function ensureLoaded() {
-  if (globalRef.__ragStoreLoaded) {
-    return;
-  }
-  globalRef.__ragStoreLoaded = true;
-  try {
-    const raw = await readFile(INDEX_FILE, "utf8");
-    const restored = parseStore(raw);
-    if (restored) {
-      globalRef.__ragStore = restored;
-    }
-  } catch {
-    // файла ещё нет — начинаем с пустого индекса
-  }
-}
-
-async function persist() {
-  try {
-    await mkdir(INDEX_DIR, {recursive: true});
-    await writeFile(INDEX_FILE, serializeStore(store), "utf8");
-  } catch {
-    // недоступная для записи файловая система — работаем в памяти
-  }
-}
-
 export async function GET() {
-  await ensureLoaded();
+  const store = await getStore();
   return json({docs: store.docs});
 }
 
@@ -90,8 +50,6 @@ export async function POST(request: Request) {
     return json({error: `Документ слишком большой: лимит ${MAX_DOC_CHARS} символов.`}, 413);
   }
 
-  await ensureLoaded();
-
   const docId = crypto.randomUUID();
   const chunks = splitIntoChunks(docId, text);
   if (!chunks.length) {
@@ -116,19 +74,16 @@ export async function POST(request: Request) {
     chunkCount: chunks.length,
     indexedAt: Date.now(),
   };
-  globalRef.__ragStore = addDocument(store, meta, chunks, vectors);
-  await persist();
+  await replaceStore(addDocument(await getStore(), meta, chunks, vectors));
 
   return json({docId, name, chunkCount: chunks.length});
 }
 
 export async function DELETE(request: Request) {
-  await ensureLoaded();
   const docId = new URL(request.url).searchParams.get("docId");
   if (!docId) {
     return json({error: "Укажите docId."}, 400);
   }
-  globalRef.__ragStore = removeDocument(store, docId);
-  await persist();
+  await replaceStore(removeDocument(await getStore(), docId));
   return json({removed: docId});
 }
