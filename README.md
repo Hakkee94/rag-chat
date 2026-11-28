@@ -79,3 +79,14 @@ EMBED_MODEL=nomic-embed-text npm run dev
 ## Как строится проект
 
 Проект разрабатывается итерациями по 1–2 коммита с работающим состоянием после каждой: код пишет AI-агент (ZCode / GLM), автор направляет, проверяет и вносит правки. Каждый шаг проходит CI: `tsc --noEmit`, ESLint, `node --test`, `next build`.
+
+## Экосистема проектов
+
+Четыре связанных проекта одного портфолио:
+
+| Проект | Роль |
+|---|---|
+| [rag-chat](https://github.com/Hakkee94/rag-chat) | RAG-чат: полный конвейер и веб-интерфейс |
+| [rag-mcp](https://github.com/Hakkee94/rag-mcp) | База знаний как MCP-инструмент для Claude/ZCode |
+| [rag-agent](https://github.com/Hakkee94/rag-agent) | Python-агент с вызовом инструментов (FastAPI) |
+| [telegram-chat](https://github.com/Hakkee94/telegram-chat) | Telegram-клиент с AI-резюме переписки |
