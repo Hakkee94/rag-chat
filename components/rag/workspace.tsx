@@ -12,6 +12,7 @@ export function RagWorkspace() {
   const [question, setQuestion] = useState("");
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [demoLoading, setDemoLoading] = useState(false);
   const [error, setError] = useState("");
   const [docsError, setDocsError] = useState("");
 
@@ -62,6 +63,23 @@ export function RagWorkspace() {
       setError(uploadError instanceof Error ? uploadError.message : "Ошибка сети.");
     } finally {
       setUploading(false);
+    }
+  }
+
+  async function loadDemo() {
+    setDemoLoading(true);
+    setError("");
+    try {
+      const response = await fetch("/api/demo", {method: "POST"});
+      const result = (await response.json().catch(() => null)) as {error?: string} | null;
+      if (!response.ok) {
+        throw new Error(result?.error || "Не удалось загрузить примеры.");
+      }
+      await refreshDocs();
+    } catch (demoError) {
+      setError(demoError instanceof Error ? demoError.message : "Ошибка сети.");
+    } finally {
+      setDemoLoading(false);
     }
   }
 
@@ -169,10 +187,12 @@ export function RagWorkspace() {
       <DocsPanel
         docs={docs}
         uploading={uploading}
+        demoLoading={demoLoading}
         disabled={busy}
         error={docsError}
         onUpload={upload}
         onRemove={remove}
+        onLoadDemo={loadDemo}
       />
       <ChatPanel
         messages={messages}

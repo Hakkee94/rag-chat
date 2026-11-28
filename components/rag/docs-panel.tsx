@@ -13,10 +13,12 @@ export type DocMeta = {
 type DocsPanelProps = {
   docs: DocMeta[];
   uploading: boolean;
+  demoLoading: boolean;
   disabled: boolean;
   error: string;
   onUpload: (file: File) => void;
   onRemove: (docId: string) => void;
+  onLoadDemo: () => void;
 };
 
 // Левая панель: документы базы знаний, загрузка и удаление.
@@ -60,10 +62,19 @@ export function DocsPanel(props: DocsPanelProps) {
 
       <div className="flex-1 overflow-auto px-2 pb-2">
         {!props.docs.length && (
-          <p className="px-2 py-6 text-xs leading-5 text-zinc-500 dark:text-zinc-400">
-            Документов пока нет. Загрузите .txt или .md — и задавайте вопросы по их
-            содержанию.
-          </p>
+          <div className="px-2 py-6">
+            <p className="text-xs leading-5 text-zinc-500 dark:text-zinc-400">
+              Документов пока нет. Загрузите .txt или .md — и задавайте вопросы по их
+              содержанию.
+            </p>
+            <button
+              className="mt-3 w-full rounded-lg border border-zinc-300 px-2.5 py-2 text-xs font-medium text-zinc-700 transition hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-900"
+              disabled={props.uploading || props.demoLoading || props.disabled}
+              onClick={props.onLoadDemo}
+            >
+              {props.demoLoading ? "Индексирую примеры…" : "Загрузить примеры"}
+            </button>
+          </div>
         )}
         {props.docs.map((doc) => (
           <div
