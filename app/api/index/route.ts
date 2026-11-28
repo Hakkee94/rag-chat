@@ -3,6 +3,7 @@ import {embedTexts} from "@/lib/rag/embed";
 import {readRagConfig} from "@/lib/rag/config";
 import {addDocument, removeDocument} from "@/lib/rag/store";
 import {getStore, replaceStore} from "@/lib/rag/server-store";
+import {originAllowed} from "@/lib/chat/security";
 
 const MAX_DOC_CHARS = 200000;
 
@@ -18,8 +19,7 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  const origin = request.headers.get("origin");
-  if (origin && origin !== new URL(request.url).origin) {
+  if (!originAllowed(request)) {
     return json({error: "Запрос с другого сайта запрещён."}, 403);
   }
 

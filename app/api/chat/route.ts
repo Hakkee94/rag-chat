@@ -4,6 +4,7 @@ import {buildContext, buildPromptMessages} from "@/lib/rag/retrieval";
 import {searchTopK} from "@/lib/rag/store";
 import {getStore} from "@/lib/rag/server-store";
 import {streamChatDeltas} from "@/lib/rag/llm";
+import {originAllowed} from "@/lib/chat/security";
 
 const MAX_QUESTION_CHARS = 2000;
 const SEARCH_TOP_K = 5;
@@ -13,8 +14,7 @@ const sseEvent = (payload: unknown) =>
   encoder.encode(`data: ${JSON.stringify(payload)}\n\n`);
 
 export async function POST(request: Request) {
-  const origin = request.headers.get("origin");
-  if (origin && origin !== new URL(request.url).origin) {
+  if (!originAllowed(request)) {
     return Response.json({error: "Запрос с другого сайта запрещён."}, {status: 403});
   }
 
