@@ -45,7 +45,7 @@ export function ChatPanel(props: ChatPanelProps) {
 
   return (
     <section className="flex h-full min-w-0 flex-1 flex-col">
-      <div ref={scrollRef} className="flex-1 overflow-auto px-4 py-4">
+      <div ref={scrollRef} role="log" aria-label="Переписка" className="flex-1 overflow-auto px-4 py-4">
         {!props.messages.length ? (
           <div className="flex h-full flex-col items-center justify-center gap-3 text-center">
             <h1 className="max-w-md text-2xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-50">
