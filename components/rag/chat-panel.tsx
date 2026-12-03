@@ -1,143 +1,270 @@
 "use client";
 
-import {useEffect, useRef} from "react";
-import {Loader2, Send} from "lucide-react";
-
-export type Source = {
-  docName: string;
-  score: number;
-};
-
-export type Message = {
-  role: "user" | "assistant";
-  text: string;
-  sources?: Source[];
-  thinking?: string;
-  failed?: boolean;
-};
+import {useEffect, useRef, useState} from "react";
+import {ArrowDown, Info, LoaderCircle, Sparkles, TriangleAlert, Upload, X} from "lucide-react";
+import {pluralRu} from "@/lib/rag/upload";
+import {BrandMark} from "./brand-mark";
+import {Composer} from "./composer";
+import {MessageView} from "./message-view";
+import type {Message, Models} from "./types";
 
 type ChatPanelProps = {
   messages: Message[];
-  question: string;
   busy: boolean;
-  disabled: boolean;
-  error: string;
-  onQuestion: (question: string) => void;
+  docsCount: number;
+  /** Список документов получен от сервера. */
+  docsReady: boolean;
+  models: Models | undefined;
+  question: string;
+  error: string | null;
+  suggestions: string[];
+  onQuestionChange: (question: string) => void;
   onSend: () => void;
+  onStop: () => void;
+  onRetry: () => void;
+  onAsk: (question: string) => void;
+  onUpload: () => void;
+  onLoadDemo: () => void;
+  onDismissError: () => void;
 };
+
+// Расстояние от низа, ближе которого список считается «прокрученным в конец».
+const BOTTOM_THRESHOLD_PX = 80;
 
 // Правая часть: переписка и поле ввода. Ответ ассистента дополняется
 // по мере генерации (стриминг), под ним — источники.
 export function ChatPanel(props: ChatPanelProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
+  const [atBottom, setAtBottom] = useState(true);
 
+  // Автопрокрутка только пока читатель внизу: если он листает вверх
+  // во время генерации, список не дёргается обратно на каждый токен.
   useEffect(() => {
     const list = scrollRef.current;
-    if (list) list.scrollTop = list.scrollHeight;
-  }, [props.messages]);
-
-  function onKeyDown(event: React.KeyboardEvent<HTMLTextAreaElement>) {
-    if (event.key === "Enter" && !event.shiftKey) {
-      event.preventDefault();
-      props.onSend();
+    if (list && atBottom) {
+      list.scrollTop = list.scrollHeight;
     }
+  }, [props.messages, props.error, props.models, atBottom]);
+
+  function onScroll() {
+    const list = scrollRef.current;
+    if (!list) {
+      return;
+    }
+    setAtBottom(list.scrollHeight - list.scrollTop - list.clientHeight < BOTTOM_THRESHOLD_PX);
   }
 
+  function send() {
+    setAtBottom(true);
+    props.onSend();
+  }
+
+  const docCountText = pluralRu(props.docsCount, ["документ", "документа", "документов"]);
+
   return (
-    <section className="flex h-full min-w-0 flex-1 flex-col">
-      <div ref={scrollRef} role="log" aria-label="Переписка" className="flex-1 overflow-auto px-4 py-4">
-        {!props.messages.length ? (
-          <div className="flex h-full flex-col items-center justify-center gap-3 text-center">
-            <h1 className="max-w-md text-2xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-50">
-              Спросите свою базу знаний
-            </h1>
-            <p className="max-w-md text-sm leading-6 text-zinc-600 dark:text-zinc-400">
-              Загрузите документы слева и задайте вопрос. Ответ строится по смыслу
-              найденных фрагментов, с указанием источников.
+    <section className="relative flex h-full min-w-0 flex-1 flex-col">
+      <div
+        ref={scrollRef}
+        onScroll={onScroll}
+        role="log"
+        aria-label="Переписка"
+        className="flex-1 overflow-y-auto px-4 sm:px-6"
+      >
+        <div className="mx-auto flex min-h-full max-w-3xl flex-col justify-end gap-5 py-6">
+          {!props.docsReady ? (
+            <p
+              aria-label="Загружаю базу знаний"
+              className="flex flex-1 items-center justify-center text-muted"
+            >
+              <LoaderCircle size={20} className="animate-spin" />
             </p>
+          ) : props.messages.length === 0 ? (
+            <EmptyState
+              docsCount={props.docsCount}
+              docCountText={docCountText}
+              suggestions={props.suggestions}
+              onAsk={(question) => {
+                setAtBottom(true);
+                props.onAsk(question);
+              }}
+              onUpload={props.onUpload}
+              onLoadDemo={props.onLoadDemo}
+            />
+          ) : (
+            props.messages.map((message, index) => (
+              <MessageView
+                key={message.id}
+                message={message}
+                streaming={props.busy && index === props.messages.length - 1}
+                onRetry={props.onRetry}
+              />
+            ))
+          )}
+        </div>
+        {!atBottom && props.messages.length > 0 ? (
+          <div className="sticky bottom-3 flex justify-center">
+            <button
+              type="button"
+              aria-label="Прокрутить к последнему сообщению"
+              title="Вниз"
+              onClick={() => {
+                setAtBottom(true);
+                const list = scrollRef.current;
+                if (list) {
+                  list.scrollTop = list.scrollHeight;
+                }
+              }}
+              className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border border-line bg-canvas text-ink-2 shadow-md transition hover:text-ink"
+            >
+              <ArrowDown size={16} />
+            </button>
           </div>
-        ) : (
-          <div className="mx-auto flex max-w-3xl flex-col gap-3">
-            {props.messages.map((message, index) => (
-              <div key={index}>
-                {message.role === "user" ? (
-                  <div className="flex justify-end">
-                    <p className="max-w-[85%] rounded-2xl rounded-br-sm bg-blue-600 px-4 py-2.5 text-sm leading-6 text-white">
-                      {message.text}
-                    </p>
-                  </div>
-                ) : (
-                  <div className="flex justify-start">
-                    <div
-                      className={`max-w-[85%] rounded-2xl rounded-bl-sm border px-4 py-2.5 text-sm leading-6 ${
-                        message.failed
-                          ? "border-red-200 bg-red-50 text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-300"
-                          : "border-zinc-200 bg-white text-zinc-900 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100"
-                      }`}
-                    >
-                      {message.text ? (
-                        <p className="whitespace-pre-wrap">{message.text}</p>
-                      ) : (
-                        <p className="flex items-center gap-2 text-zinc-500 dark:text-zinc-400">
-                          <Loader2 size={14} className="animate-spin" />
-                          {message.thinking ? "Размышляю…" : "Думаю…"}
-                        </p>
-                      )}
-                      {!message.text && message.thinking && (
-                        <p className="mt-2 max-h-20 overflow-hidden text-xs leading-5 text-zinc-400 dark:text-zinc-500">
-                          {message.thinking.slice(-160)}
-                        </p>
-                      )}
-                      {message.sources && message.sources.length > 0 && (
-                        <div className="mt-2 flex flex-wrap gap-1.5">
-                          {message.sources.map((source, sourceIndex) => (
-                            <span
-                              key={sourceIndex}
-                              className="rounded-full bg-zinc-100 px-2 py-0.5 text-xs text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300"
-                              title={`Схожесть ${Math.round(source.score * 100)}%`}
-                            >
-                              {source.docName} · {Math.round(source.score * 100)}%
-                            </span>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
-        )}
+        ) : null}
       </div>
 
-      {props.error && (
-        <p className="mx-auto mb-2 w-full max-w-3xl rounded-lg bg-red-50 px-3 py-2 text-xs leading-5 text-red-700 dark:bg-red-950 dark:text-red-300">
-          {props.error}
-        </p>
-      )}
+      <div className="shrink-0 px-4 pb-3 sm:px-6">
+        <div className="mx-auto max-w-3xl">
+          {props.models === null && (
+            <div
+              role="alert"
+              className="mb-3 flex items-start gap-2.5 rounded-xl border border-accent/30 bg-accent-soft px-3.5 py-2.5 text-sm leading-relaxed text-accent-ink"
+            >
+              <Info size={16} className="mt-0.5 shrink-0" />
+              <p>
+                AI не настроен. Создайте в папке проекта файл <code>.env.local</code> с
+                переменными <code>LLM_MODEL</code> и <code>EMBED_MODEL</code> и перезапустите
+                сервер.
+              </p>
+            </div>
+          )}
 
-      <div className="border-t border-zinc-200 px-4 py-3 dark:border-zinc-800">
-        <div className="mx-auto flex max-w-3xl items-end gap-2">
-          <textarea
-            aria-label="Вопрос"
-            placeholder={props.disabled ? "Загрузите документы, чтобы начать" : "Спросите что-нибудь по документам…"}
-            rows={1}
+          {props.error && (
+            <div
+              role="alert"
+              className="rise mb-3 flex items-start gap-2.5 rounded-xl border border-danger/30 bg-danger-soft px-3.5 py-2.5 text-sm text-danger"
+            >
+              <TriangleAlert size={16} className="mt-0.5 shrink-0" />
+              <p className="min-w-0 flex-1 leading-relaxed">{props.error}</p>
+              <button
+                type="button"
+                aria-label="Закрыть сообщение"
+                className="icon-btn -mr-1 h-7 w-7 text-danger"
+                onClick={props.onDismissError}
+              >
+                <X size={15} />
+              </button>
+            </div>
+          )}
+
+          <Composer
             value={props.question}
-            disabled={props.disabled}
-            onChange={(event) => props.onQuestion(event.target.value)}
-            onKeyDown={onKeyDown}
-            className="max-h-40 min-h-11 flex-1 resize-none rounded-xl border border-zinc-300 bg-white px-3.5 py-2.5 text-sm leading-6 outline-none focus:border-zinc-400 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+            busy={props.busy}
+            disabled={props.docsCount === 0}
+            placeholder={
+              props.docsCount === 0
+                ? "Сначала добавьте документы"
+                : "Задайте вопрос по документам…"
+            }
+            onChange={props.onQuestionChange}
+            onSend={send}
+            onStop={props.onStop}
+            onAttach={props.onUpload}
           />
-          <button
-            aria-label="Отправить вопрос"
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-blue-600 text-white transition hover:bg-blue-500 disabled:opacity-50"
-            disabled={props.busy || props.disabled || !props.question.trim()}
-            onClick={props.onSend}
-          >
-            {props.busy ? <Loader2 size={17} className="animate-spin" /> : <Send size={17} />}
-          </button>
+          <p className="mt-2 text-center text-xs leading-5 text-muted">
+            Ответ строит модель по найденным фрагментам — проверяйте факты по источникам.
+          </p>
         </div>
       </div>
     </section>
+  );
+}
+
+// Экран до первого вопроса: с документами — подсказки, без них — с чего начать.
+function EmptyState({
+  docsCount,
+  docCountText,
+  suggestions,
+  onAsk,
+  onUpload,
+  onLoadDemo,
+}: {
+  docsCount: number;
+  docCountText: string;
+  suggestions: string[];
+  onAsk: (question: string) => void;
+  onUpload: () => void;
+  onLoadDemo: () => void;
+}) {
+  if (docsCount === 0) {
+    return (
+      <div className="flex flex-1 flex-col items-center justify-center py-10 text-center">
+        <HeroMark size="h-16 w-16 rounded-[1.5rem]" />
+        <h1 className="mt-6 text-2xl font-semibold tracking-tight text-ink sm:text-[28px]">
+          Спросите свою базу знаний
+        </h1>
+        <p className="mt-3 max-w-md text-[15px] leading-relaxed text-ink-2">
+          Добавьте документы — приложение найдёт в них ответ по смыслу и покажет, из какого
+          фрагмента он взят.
+        </p>
+        <div className="mt-6 flex flex-wrap justify-center gap-2">
+          <button type="button" className="btn btn-primary" onClick={onUpload}>
+            <Upload size={16} />
+            Загрузить документы
+          </button>
+          <button type="button" className="btn btn-secondary" onClick={onLoadDemo}>
+            <Sparkles size={16} />
+            Загрузить примеры
+          </button>
+        </div>
+        <p className="mt-4 text-xs text-muted">
+          .txt и .md · можно перетащить файлы в любое место окна
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-1 flex-col items-center justify-center py-10 text-center">
+      <HeroMark size="h-14 w-14 rounded-[1.3rem]" />
+      <h1 className="mt-5 text-2xl font-semibold tracking-tight text-ink sm:text-[26px]">
+        Спросите свою базу знаний
+      </h1>
+      <p className="mt-3 max-w-md text-[15px] leading-relaxed text-ink-2">
+        В базе {docCountText}. Ответ придёт сразу по словам — со ссылками на фрагменты, из
+        которых он собран.
+      </p>
+      <ul className="mx-auto mt-7 grid w-full max-w-2xl gap-2 sm:grid-cols-2">
+        {suggestions.map((suggestion) => (
+          <li key={suggestion}>
+            <button
+              type="button"
+              onClick={() => onAsk(suggestion)}
+              className="group flex h-full w-full cursor-pointer items-start gap-2.5 rounded-xl border border-line bg-canvas px-3.5 py-3 text-left transition hover:border-line-strong hover:bg-surface"
+            >
+              <Sparkles
+                size={15}
+                className="mt-0.5 shrink-0 text-muted transition-colors group-hover:text-accent"
+              />
+              <span className="text-sm leading-5 text-ink-2 transition-colors group-hover:text-ink">
+                {suggestion}
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+// Знак приложения с мягким свечением — для пустого экрана.
+function HeroMark({size}: {size: string}) {
+  return (
+    <div className="relative">
+      <div
+        aria-hidden="true"
+        className="absolute -inset-5 rounded-full bg-accent/25 blur-2xl dark:bg-accent/30"
+      />
+      <BrandMark className={size} />
+    </div>
   );
 }

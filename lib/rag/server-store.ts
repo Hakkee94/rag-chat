@@ -36,3 +36,21 @@ export async function replaceStore(next: VectorStore): Promise<void> {
     // недоступная для записи файловая система — работаем в памяти
   }
 }
+
+// Изменения хранилища выполняются строго по очереди: пока один запрос
+// считает и записывает индекс, второй ждёт своей очереди, а не работает
+// с устаревшим снимком (иначе две одновременные загрузки затирают
+// изменения друг друга).
+let updateQueue: Promise<unknown> = Promise.resolve();
+
+export function updateStore(
+  mutate: (store: VectorStore) => Promise<VectorStore> | VectorStore,
+): Promise<void> {
+  const run = updateQueue.then(async () => {
+    await replaceStore(await mutate(await getStore()));
+  });
+  // Неудачная мутация не должна застревать в очереди: ошибка уходит
+  // вызвавшему коду, а следующие запросы продолжают выполняться.
+  updateQueue = run.catch(() => undefined);
+  return run;
+}

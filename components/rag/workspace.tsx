@@ -1,208 +1,180 @@
 "use client";
 
-import {useCallback, useEffect, useState} from "react";
-import {readChatStream} from "@/lib/rag/chat-client";
-import {ChatPanel, type Message} from "./chat-panel";
-import {DocsPanel, type DocMeta} from "./docs-panel";
+import {useEffect, useState} from "react";
+import {Eraser, PanelLeft, Upload} from "lucide-react";
+import {pluralRu, SUPPORTED_EXTENSIONS} from "@/lib/rag/upload";
+import {ChatPanel} from "./chat-panel";
+import {DocsPanel} from "./docs-panel";
+import {ThemeToggle} from "./theme-toggle";
+import {cn} from "./format";
+import {DEMO_SUGGESTIONS, GENERIC_SUGGESTIONS, useRagChat} from "./use-rag-chat";
+import type {Message} from "./types";
 
-// Рабочая область: состояние переписки и базы знаний, вызовы API.
+const EMPTY_MESSAGES: Message[] = [];
+
+// Рабочая область: панель документов слева и чат справа.
+// Вся логика — переписка, загрузка, вызовы API — в хуке useRagChat.
 export function RagWorkspace() {
-  const [docs, setDocs] = useState<DocMeta[]>([]);
-  const [messages, setMessages] = useState<Message[]>([]);
-  const [question, setQuestion] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [uploading, setUploading] = useState(false);
-  const [demoLoading, setDemoLoading] = useState(false);
-  const [error, setError] = useState("");
-  const [docsError, setDocsError] = useState("");
+  const {
+    // данные
+    messages,
+    docs,
+    docsReady,
+    models,
+    question,
+    busy,
+    uploads,
+    indexing,
+    error,
+    docsError,
+    freshId,
+    dragging,
+    // действия
+    setMessages,
+    setQuestion,
+    setError,
+    ask,
+    retry,
+    remove,
+    loadDemo,
+    stop,
+    openPicker,
+    fileInput,
+    onPicked,
+    dragHandlers,
+  } = useRagChat();
+  const [sidebarOpen, setSidebarOpen] = useState(false);
 
-  const refreshDocs = useCallback(async () => {
-    try {
-      const response = await fetch("/api/index", {cache: "no-store"});
-      const result = (await response.json().catch(() => null)) as
-        | {docs?: DocMeta[]; error?: string}
-        | null;
-      if (!response.ok || !Array.isArray(result?.docs)) {
-        throw new Error(result?.error || "Не удалось загрузить список документов.");
-      }
-      setDocs(result.docs);
-      setDocsError("");
-    } catch (requestError) {
-      setDocsError(requestError instanceof Error ? requestError.message : "Ошибка сети.");
-    }
-  }, []);
-
+  // Закрыть панель документов на телефоне по Escape.
   useEffect(() => {
-    // Монтирование — легитимный момент для первой загрузки списка:
-    // все setState здесь выполняются после await, то есть асинхронно.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    void refreshDocs();
-  }, [refreshDocs]);
-
-  async function upload(file: File) {
-    setUploading(true);
-    setError("");
-    try {
-      let text: string;
-      try {
-        text = await file.text();
-      } catch {
-        throw new Error("Не удалось прочитать файл. Поддерживаются .txt и .md.");
-      }
-      const response = await fetch("/api/index", {
-        method: "POST",
-        headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({name: file.name, text}),
-      });
-      const result = (await response.json().catch(() => null)) as {error?: string} | null;
-      if (!response.ok) {
-        throw new Error(result?.error || "Не удалось проиндексировать документ.");
-      }
-      await refreshDocs();
-    } catch (uploadError) {
-      setError(uploadError instanceof Error ? uploadError.message : "Ошибка сети.");
-    } finally {
-      setUploading(false);
-    }
-  }
-
-  async function loadDemo() {
-    setDemoLoading(true);
-    setError("");
-    try {
-      const response = await fetch("/api/demo", {method: "POST"});
-      const result = (await response.json().catch(() => null)) as {error?: string} | null;
-      if (!response.ok) {
-        throw new Error(result?.error || "Не удалось загрузить примеры.");
-      }
-      await refreshDocs();
-    } catch (demoError) {
-      setError(demoError instanceof Error ? demoError.message : "Ошибка сети.");
-    } finally {
-      setDemoLoading(false);
-    }
-  }
-
-  async function remove(docId: string) {
-    setError("");
-    try {
-      const response = await fetch(`/api/index?docId=${encodeURIComponent(docId)}`, {
-        method: "DELETE",
-      });
-      const result = (await response.json().catch(() => null)) as {error?: string} | null;
-      if (!response.ok) {
-        throw new Error(result?.error || "Не удалось удалить документ.");
-      }
-      await refreshDocs();
-    } catch (removeError) {
-      setError(removeError instanceof Error ? removeError.message : "Ошибка сети.");
-    }
-  }
-
-  async function ask() {
-    const trimmed = question.trim();
-    if (!trimmed || busy || !docs.length) {
+    if (!sidebarOpen) {
       return;
     }
-
-    setQuestion("");
-    setError("");
-    setBusy(true);
-    setMessages((prev) => [
-      ...prev,
-      {role: "user", text: trimmed},
-      {role: "assistant", text: ""},
-    ]);
-
-    try {
-      const response = await fetch("/api/chat", {
-        method: "POST",
-        headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({question: trimmed}),
-      });
-
-      if (!response.ok) {
-        const result = (await response.json().catch(() => null)) as {error?: string} | null;
-        throw new Error(result?.error || "Не удалось получить ответ.");
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setSidebarOpen(false);
       }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [sidebarOpen]);
 
-      let streamError = "";
-      await readChatStream(response, {
-        onSources: (sources) => {
-          setMessages((prev) => {
-            const next = [...prev];
-            next[next.length - 1] = {...next[next.length - 1], sources};
-            return next;
-          });
-        },
-        onThinking: (thinking) => {
-          setMessages((prev) => {
-            const next = [...prev];
-            const last = next[next.length - 1];
-            next[next.length - 1] = {...last, thinking: (last.thinking || "") + thinking};
-            return next;
-          });
-        },
-        onDelta: (delta) => {
-          setMessages((prev) => {
-            const next = [...prev];
-            const last = next[next.length - 1];
-            next[next.length - 1] = {...last, text: last.text + delta};
-            return next;
-          });
-        },
-        onError: (message) => {
-          streamError = message;
-        },
-      });
-
-      if (streamError) {
-        setMessages((prev) => {
-          const next = [...prev];
-          const last = next[next.length - 1];
-          next[next.length - 1] = {
-            ...last,
-            text: last.text || "Не удалось получить ответ.",
-            failed: !last.text,
-          };
-          return next;
-        });
-        setError(streamError);
-      }
-    } catch (askError) {
-      const message = askError instanceof Error ? askError.message : "Ошибка сети.";
-      setMessages((prev) => {
-        const next = [...prev];
-        const last = next[next.length - 1];
-        next[next.length - 1] = {...last, text: message, failed: true};
-        return next;
-      });
-    } finally {
-      setBusy(false);
-    }
-  }
+  const chunkTotal = docs.reduce((total, doc) => total + doc.chunkCount, 0);
+  const totalChunks = pluralRu(chunkTotal, ["фрагмент", "фрагмента", "фрагментов"]);
+  const totalDocs = pluralRu(docs.length, ["документ", "документа", "документов"]);
+  // Вопросы про кухню и животных имеют смысл только для примеров из папки demo/.
+  const hasDemo = docs.some((doc) => doc.id.startsWith("demo:"));
+  const suggestions = hasDemo ? [...DEMO_SUGGESTIONS, GENERIC_SUGGESTIONS[0]] : GENERIC_SUGGESTIONS;
 
   return (
-    <div className="flex h-dvh overflow-hidden">
-      <DocsPanel
-        docs={docs}
-        uploading={uploading}
-        demoLoading={demoLoading}
-        disabled={busy}
-        error={docsError}
-        onUpload={upload}
-        onRemove={remove}
-        onLoadDemo={loadDemo}
+    <div className="relative flex h-dvh overflow-hidden bg-canvas text-ink" {...dragHandlers}>
+      <input
+        ref={fileInput}
+        type="file"
+        multiple
+        accept=".txt,.md,.markdown,text/plain,text/markdown"
+        className="hidden"
+        onChange={onPicked}
       />
-      <ChatPanel
-        messages={messages}
-        question={question}
-        busy={busy}
-        disabled={!docs.length}
-        error={error}
-        onQuestion={setQuestion}
-        onSend={ask}
-      />
+
+      {sidebarOpen && (
+        <div
+          aria-hidden="true"
+          className="fixed inset-0 z-30 bg-[var(--overlay)] lg:hidden"
+          onClick={() => setSidebarOpen(false)}
+        />
+      )}
+
+      <div
+        className={cn(
+          "fixed inset-y-0 left-0 z-40 w-[300px] max-w-[85vw] shrink-0 transition-transform duration-200 ease-out lg:static lg:z-auto lg:translate-x-0",
+          sidebarOpen ? "translate-x-0" : "-translate-x-full",
+        )}
+      >
+        <DocsPanel
+          docs={docs}
+          freshId={freshId}
+          uploads={uploads}
+          uploading={indexing}
+          locked={busy}
+          models={models}
+          dragging={dragging}
+          error={docsError}
+          onUpload={openPicker}
+          onRemove={remove}
+          onLoadDemo={loadDemo}
+          onClose={() => setSidebarOpen(false)}
+        />
+      </div>
+
+      <main className="flex h-full min-w-0 flex-1 flex-col">
+        <header className="flex h-14 shrink-0 items-center gap-1.5 border-b border-line px-3 sm:gap-2 sm:px-4">
+          <button
+            type="button"
+            className="icon-btn lg:hidden"
+            aria-label="Открыть базу знаний"
+            title="База знаний"
+            onClick={() => setSidebarOpen(true)}
+          >
+            <PanelLeft size={18} />
+          </button>
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-sm font-medium text-ink">
+              {messages.length ? "Диалог" : "Новый диалог"}
+            </p>
+            <p className="truncate text-xs text-muted">
+              {!docsReady
+                ? "Загружаю базу знаний…"
+                : docs.length
+                  ? `${totalDocs} · ${totalChunks}`
+                  : "База знаний пуста"}
+            </p>
+          </div>
+          {messages.length > 0 && (
+            <button
+              type="button"
+              className="btn btn-secondary h-9 px-2.5 text-xs"
+              title="Очистить диалог"
+              onClick={() => setMessages(EMPTY_MESSAGES)}
+            >
+              <Eraser size={15} />
+              <span className="hidden sm:inline">Очистить</span>
+            </button>
+          )}
+          <ThemeToggle />
+        </header>
+
+        <ChatPanel
+          messages={messages}
+          busy={busy}
+          docsCount={docs.length}
+          docsReady={docsReady}
+          models={models}
+          question={question}
+          error={error}
+          suggestions={suggestions}
+          onQuestionChange={setQuestion}
+          onSend={() => void ask(question)}
+          onStop={stop}
+          onRetry={retry}
+          onAsk={(text) => void ask(text)}
+          onUpload={openPicker}
+          onLoadDemo={() => void loadDemo()}
+          onDismissError={() => setError(null)}
+        />
+      </main>
+
+      {dragging && (
+        <div className="pointer-events-none fixed inset-0 z-50 p-4">
+          <div className="rise flex h-full flex-col items-center justify-center gap-3 rounded-3xl border-2 border-dashed border-accent bg-canvas/90 text-center backdrop-blur-sm">
+            <Upload size={40} className="text-accent" />
+            <p className="text-xl font-semibold tracking-tight text-ink">
+              Отпустите, чтобы добавить документы
+            </p>
+            <p className="text-sm text-muted">{SUPPORTED_EXTENSIONS.slice(0, 2).join(" и ")}</p>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

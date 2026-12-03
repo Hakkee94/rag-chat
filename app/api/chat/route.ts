@@ -1,13 +1,19 @@
 import {embedTexts} from "@/lib/rag/embed";
 import {readRagConfig} from "@/lib/rag/config";
 import {buildContext, buildPromptMessages} from "@/lib/rag/retrieval";
-import {searchTopK} from "@/lib/rag/store";
+import {searchTopK, type SearchMatch} from "@/lib/rag/store";
 import {getStore} from "@/lib/rag/server-store";
 import {streamChatDeltas} from "@/lib/rag/llm";
+import {describeUpstreamError} from "@/lib/rag/errors";
 import {originAllowed} from "@/lib/chat/security";
 
 const MAX_QUESTION_CHARS = 2000;
 const SEARCH_TOP_K = 5;
+
+// Единственная ошибка, которую бросает searchTopK, — векторы разной длины.
+// Так бывает, когда модель эмбеддингов сменилась после индексации.
+const EMBED_MODEL_CHANGED =
+  "Векторы в базе не совпадают с текущей моделью эмбеддингов. Похоже, EMBED_MODEL изменился после индексации: удалите документы и загрузите их заново.";
 
 const encoder = new TextEncoder();
 const sseEvent = (payload: unknown) =>
@@ -56,39 +62,64 @@ export async function POST(request: Request) {
   try {
     queryVector = await embedTexts([question], config, request.signal);
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Ошибка эмбеддингов.";
-    return Response.json({error: `Не удалось обработать вопрос: ${message}`}, {status: 502});
+    return Response.json(
+      {
+        error: `Не удалось обработать вопрос: ${describeUpstreamError(error, "эмбеддингов", config.embedBase)}`,
+      },
+      {status: 502},
+    );
   }
 
-  const matches = searchTopK(store, queryVector[0], SEARCH_TOP_K);
+  let matches: SearchMatch[];
+  try {
+    matches = searchTopK(store, queryVector[0], SEARCH_TOP_K);
+  } catch {
+    return Response.json({error: EMBED_MODEL_CHANGED}, {status: 409});
+  }
   const context = buildContext(matches);
   const messages = buildPromptMessages(question, context);
+  // Номера источников = номера фрагментов [1], [2]… в промпте.
   const sources = matches.map((match) => ({
     docName: match.docName,
     score: Math.round(match.score * 100) / 100,
+    text: match.text,
   }));
 
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
-      controller.enqueue(sseEvent({sources}));
+      // Если клиент отключился (например, нажал «Стоп»), поток уже отменён:
+      // запись в него бросает ошибку, поэтому каждая отправка защищена.
+      const sendRaw = (chunk: Uint8Array) => {
+        try {
+          controller.enqueue(chunk);
+        } catch {
+          // поток закрыт — получателя больше нет
+        }
+      };
+      const send = (payload: unknown) => sendRaw(sseEvent(payload));
+
+      send({sources});
       try {
         for await (const part of streamChatDeltas(config, messages, request.signal)) {
           if (part.content) {
-            controller.enqueue(sseEvent({delta: part.content}));
+            send({delta: part.content});
           }
           if (part.reasoning) {
-            controller.enqueue(sseEvent({thinking: part.reasoning}));
+            send({thinking: part.reasoning});
           }
         }
       } catch (error) {
         const aborted = error instanceof Error && error.name === "AbortError";
         if (!aborted) {
-          const message = error instanceof Error ? error.message : "Ошибка генерации.";
-          controller.enqueue(sseEvent({error: message}));
+          send({error: describeUpstreamError(error, "генерации", config.llmBase)});
         }
       } finally {
-        controller.enqueue(encoder.encode("data: [DONE]\n\n"));
-        controller.close();
+        sendRaw(encoder.encode("data: [DONE]\n\n"));
+        try {
+          controller.close();
+        } catch {
+          // поток уже отменён — закрывать нечего
+        }
       }
     },
   });

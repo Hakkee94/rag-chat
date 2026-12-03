@@ -2,10 +2,10 @@ import {splitIntoChunks} from "@/lib/rag/chunk";
 import {embedTexts} from "@/lib/rag/embed";
 import {readRagConfig} from "@/lib/rag/config";
 import {addDocument, removeDocument} from "@/lib/rag/store";
-import {getStore, replaceStore} from "@/lib/rag/server-store";
+import {getStore, updateStore} from "@/lib/rag/server-store";
+import {describeUpstreamError} from "@/lib/rag/errors";
 import {originAllowed} from "@/lib/chat/security";
-
-const MAX_DOC_CHARS = 200000;
+import {MAX_DOC_CHARS} from "@/lib/rag/upload";
 
 const json = (value: unknown, status = 200) =>
   Response.json(value, {
@@ -15,7 +15,12 @@ const json = (value: unknown, status = 200) =>
 
 export async function GET() {
   const store = await getStore();
-  return json({docs: store.docs});
+  const config = readRagConfig();
+  return json({
+    docs: store.docs,
+    // Имена моделей — для строки состояния в интерфейсе. Ключи не отдаём.
+    models: config ? {llm: config.llmModel, embed: config.embedModel} : null,
+  });
 }
 
 export async function POST(request: Request) {
@@ -50,7 +55,10 @@ export async function POST(request: Request) {
     return json({error: `Документ слишком большой: лимит ${MAX_DOC_CHARS} символов.`}, 413);
   }
 
-  const docId = crypto.randomUUID();
+  // Документ с тем же именем заменяет прежнюю версию, а не плодит копию.
+  const existing = (await getStore()).docs.find((doc) => doc.name === name);
+  const docId = existing?.id ?? crypto.randomUUID();
+
   const chunks = splitIntoChunks(docId, text);
   if (!chunks.length) {
     return json({error: "В документе не нашлось текста для индексации."}, 400);
@@ -64,8 +72,12 @@ export async function POST(request: Request) {
       request.signal,
     );
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Ошибка эмбеддингов.";
-    return json({error: `Не удалось проиндексировать документ: ${message}`}, 502);
+    return json(
+      {
+        error: `Не удалось проиндексировать документ: ${describeUpstreamError(error, "эмбеддингов", config.embedBase)}`,
+      },
+      502,
+    );
   }
 
   const meta = {
@@ -74,16 +86,20 @@ export async function POST(request: Request) {
     chunkCount: chunks.length,
     indexedAt: Date.now(),
   };
-  await replaceStore(addDocument(await getStore(), meta, chunks, vectors));
+  await updateStore((current) => addDocument(current, meta, chunks, vectors));
 
-  return json({docId, name, chunkCount: chunks.length});
+  return json({docId, name, chunkCount: chunks.length, updated: Boolean(existing)});
 }
 
 export async function DELETE(request: Request) {
+  if (!originAllowed(request)) {
+    return json({error: "Запрос с другого сайта запрещён."}, 403);
+  }
+
   const docId = new URL(request.url).searchParams.get("docId");
   if (!docId) {
     return json({error: "Укажите docId."}, 400);
   }
-  await replaceStore(removeDocument(await getStore(), docId));
+  await updateStore((current) => removeDocument(current, docId));
   return json({removed: docId});
 }

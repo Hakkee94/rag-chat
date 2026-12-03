@@ -1,102 +1,220 @@
 "use client";
 
-import {useRef} from "react";
-import {FilePlus2, Trash2} from "lucide-react";
-
-export type DocMeta = {
-  id: string;
-  name: string;
-  chunkCount: number;
-  indexedAt: number;
-};
+import {useEffect, useState} from "react";
+import {LoaderCircle, Sparkles, Trash2, TriangleAlert, Upload, X} from "lucide-react";
+import {fileExtension, pluralRu, SUPPORTED_EXTENSIONS} from "@/lib/rag/upload";
+import type {DocMeta} from "@/lib/rag/store";
+import {BrandMark} from "./brand-mark";
+import {cn, formatDate} from "./format";
+import type {Models, UploadItem} from "./types";
 
 type DocsPanelProps = {
   docs: DocMeta[];
+  /** Только что добавленный документ — подсвечивается в списке. */
+  freshId: string | null;
+  uploads: UploadItem[];
+  /** Идёт индексация файла или примеров. */
   uploading: boolean;
-  demoLoading: boolean;
-  disabled: boolean;
+  /** Идёт генерация: менять базу знаний сейчас нельзя. */
+  locked: boolean;
+  models: Models | undefined;
+  dragging: boolean;
   error: string;
-  onUpload: (file: File) => void;
+  onUpload: () => void;
   onRemove: (docId: string) => void;
   onLoadDemo: () => void;
+  onClose: () => void;
 };
 
-// Левая панель: документы базы знаний, загрузка и удаление.
-export function DocsPanel(props: DocsPanelProps) {
-  const fileInput = useRef<HTMLInputElement>(null);
+// Подтверждение удаления сбрасывается, если передумали.
+const CONFIRM_RESET_MS = 4000;
 
-  function pickFile(event: React.ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0];
-    if (file) {
-      props.onUpload(file);
+// Левая панель: база знаний — загрузка, список и удаление документов.
+export function DocsPanel(props: DocsPanelProps) {
+  const [confirming, setConfirming] = useState<string | null>(null);
+  const sorted = [...props.docs].sort((a, b) => b.indexedAt - a.indexedAt);
+  const busy = props.uploading || props.locked;
+
+  // Кнопка «Удалить?» сама возвращается назад, если клика не было.
+  useEffect(() => {
+    if (!confirming) {
+      return;
     }
-    event.target.value = "";
-  }
+    const timer = setTimeout(() => setConfirming(null), CONFIRM_RESET_MS);
+    return () => clearTimeout(timer);
+  }, [confirming]);
 
   return (
-    <aside className="flex h-full w-72 flex-col border-r border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-950">
-      <div className="flex items-center justify-between px-4 py-3">
-        <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-50">База знаний</h2>
+    <aside className="flex h-full w-full flex-col border-r border-line bg-surface">
+      <div className="flex items-center gap-2.5 px-4 pb-3 pt-4">
+        <BrandMark />
+        <div className="min-w-0 flex-1">
+          <p className="text-sm font-semibold leading-tight tracking-tight text-ink">RAG Chat</p>
+          <p className="text-xs text-muted">поиск по документам</p>
+        </div>
         <button
-          className="flex items-center gap-1.5 rounded-lg bg-zinc-900 px-2.5 py-1.5 text-xs font-medium text-white transition hover:bg-zinc-700 disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-300"
-          disabled={props.uploading || props.disabled}
-          onClick={() => fileInput.current?.click()}
+          type="button"
+          className="icon-btn lg:hidden"
+          aria-label="Закрыть панель документов"
+          onClick={props.onClose}
         >
-          <FilePlus2 size={14} />
-          {props.uploading ? "Индексирую…" : "Загрузить"}
+          <X size={18} />
         </button>
-        <input
-          ref={fileInput}
-          type="file"
-          accept=".txt,.md,.markdown,text/plain"
-          className="hidden"
-          onChange={pickFile}
-        />
+      </div>
+
+      <div className="px-3 pt-1">
+        <div className="flex items-center justify-between px-1">
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-muted">
+            База знаний
+          </h2>
+          <span className="text-xs tabular-nums text-muted">{props.docs.length}</span>
+        </div>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={props.onUpload}
+          className={cn(
+            "mt-2 flex w-full cursor-pointer flex-col items-center gap-0.5 rounded-xl border border-dashed px-3 py-3.5 text-center transition disabled:cursor-not-allowed disabled:opacity-50",
+            props.dragging
+              ? "border-accent bg-accent-soft"
+              : "border-line-strong hover:border-accent hover:bg-surface-2",
+          )}
+        >
+          <Upload size={18} className="text-muted" />
+          <span className="text-sm font-medium text-ink">
+            {props.uploading ? "Индексация…" : "Перетащите файлы сюда"}
+          </span>
+          <span className="text-xs text-muted">
+            или нажмите · {SUPPORTED_EXTENSIONS.slice(0, 2).join(", ")}
+          </span>
+        </button>
       </div>
 
       {props.error && (
-        <p className="mx-4 mb-2 rounded-lg bg-red-50 px-3 py-2 text-xs leading-5 text-red-700 dark:bg-red-950 dark:text-red-300">
+        <p
+          role="alert"
+          className="mx-3 mt-3 rounded-lg bg-danger-soft px-3 py-2 text-xs leading-5 text-danger"
+        >
           {props.error}
         </p>
       )}
 
-      <div className="flex-1 overflow-auto px-2 pb-2">
-        {!props.docs.length && (
-          <div className="px-2 py-6">
-            <p className="text-xs leading-5 text-zinc-500 dark:text-zinc-400">
-              Документов пока нет. Загрузите .txt или .md — и задавайте вопросы по их
-              содержанию.
+      <ul className="flex-1 overflow-y-auto px-2 pb-2 pt-2">
+        {props.uploads.map((upload) => (
+          <li key={upload.id} className="rise rounded-xl px-2.5 py-2">
+            <p className="flex items-center gap-2 text-sm text-ink">
+              {upload.error ? (
+                <TriangleAlert size={15} className="shrink-0 text-danger" />
+              ) : (
+                <LoaderCircle size={15} className="shrink-0 animate-spin text-accent" />
+              )}
+              <span className="truncate">{upload.name}</span>
+              <span className="shrink-0 text-xs text-muted">
+                {upload.error ? "не добавлен" : "индексация…"}
+              </span>
+            </p>
+            {upload.error && (
+              <p className="mt-1 pl-[23px] text-xs leading-5 text-danger">{upload.error}</p>
+            )}
+          </li>
+        ))}
+
+        {sorted.map((doc) => {
+          const isMarkdown = fileExtension(doc.name) === ".md";
+          return (
+            <li
+              key={doc.id}
+              className={cn(
+                "group flex items-center gap-2.5 rounded-xl px-2.5 py-2 transition-colors hover:bg-surface-2",
+                props.freshId === doc.id && "fresh",
+              )}
+            >
+              <span
+                title={isMarkdown ? "Markdown" : "Текстовый файл"}
+                className={cn(
+                  "flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[10px] font-bold tracking-wide",
+                  isMarkdown
+                    ? "bg-accent-soft text-accent-ink"
+                    : "bg-surface-2 text-ink-2 group-hover:bg-canvas",
+                )}
+              >
+                {isMarkdown ? "MD" : "TXT"}
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm font-medium text-ink" title={doc.name}>
+                  {doc.name}
+                </p>
+                <p className="truncate text-xs text-muted">
+                  {pluralRu(doc.chunkCount, ["фрагмент", "фрагмента", "фрагментов"])} ·{" "}
+                  {formatDate(doc.indexedAt)}
+                </p>
+              </div>
+              {confirming === doc.id ? (
+                <button
+                  type="button"
+                  className="shrink-0 cursor-pointer rounded-md px-2 py-1 text-xs font-semibold text-danger hover:bg-danger-soft"
+                  onClick={() => {
+                    setConfirming(null);
+                    props.onRemove(doc.id);
+                  }}
+                >
+                  Удалить?
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  aria-label={`Удалить документ ${doc.name}`}
+                  title="Удалить документ"
+                  disabled={props.locked || props.uploading}
+                  onClick={() => setConfirming(doc.id)}
+                  className="icon-btn h-8 w-8 cursor-pointer text-muted opacity-0 hover:text-danger focus-visible:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100 disabled:opacity-0"
+                >
+                  <Trash2 size={15} />
+                </button>
+              )}
+            </li>
+          );
+        })}
+
+        {!props.docs.length && !props.uploads.length && (
+          <li className="px-2 py-6 text-center">
+            <p className="text-xs leading-5 text-muted">
+              Документов пока нет. Добавьте файл — или начните с готовых примеров.
             </p>
             <button
-              className="mt-3 w-full rounded-lg border border-zinc-300 px-2.5 py-2 text-xs font-medium text-zinc-700 transition hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-900"
-              disabled={props.uploading || props.demoLoading || props.disabled}
+              type="button"
+              className="btn btn-secondary mt-3 w-full"
+              disabled={busy}
               onClick={props.onLoadDemo}
             >
-              {props.demoLoading ? "Индексирую примеры…" : "Загрузить примеры"}
+              {props.uploading ? (
+                <LoaderCircle size={14} className="animate-spin" />
+              ) : (
+                <Sparkles size={14} />
+              )}
+              {props.uploading ? "Индексирую примеры…" : "Загрузить примеры"}
             </button>
-          </div>
+          </li>
         )}
-        {props.docs.map((doc) => (
-          <div
-            key={doc.id}
-            className="group flex items-center justify-between gap-2 rounded-lg px-2 py-2 hover:bg-zinc-100 dark:hover:bg-zinc-900"
+      </ul>
+
+      <div className="border-t border-line px-4 py-3">
+        {props.models === null ? (
+          <p className="flex items-center gap-2 text-xs text-danger">
+            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-danger" />
+            AI не настроен
+          </p>
+        ) : props.models ? (
+          <p
+            className="flex items-center gap-2 truncate text-xs text-muted"
+            title="Модель генерации и модель эмбеддингов из настроек сервера"
           >
-            <div className="min-w-0">
-              <p className="truncate text-sm text-zinc-900 dark:text-zinc-100">{doc.name}</p>
-              <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                {doc.chunkCount} фрагм.
-              </p>
-            </div>
-            <button
-              aria-label={`Удалить документ ${doc.name}`}
-              className="shrink-0 rounded-md p-1.5 text-zinc-400 opacity-0 transition hover:text-red-600 group-hover:opacity-100 focus-visible:opacity-100 dark:hover:text-red-400"
-              disabled={props.disabled}
-              onClick={() => props.onRemove(doc.id)}
-            >
-              <Trash2 size={15} />
-            </button>
-          </div>
-        ))}
+            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-ok" />
+            <span className="truncate">{props.models.llm}</span>
+            <span className="shrink-0">·</span>
+            <span className="truncate">{props.models.embed}</span>
+          </p>
+        ) : null}
       </div>
     </aside>
   );
